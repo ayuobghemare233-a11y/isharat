@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>إشاراتي</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2f4;--fg:#14232d;--box:#fff;--buy:#0b7a53;--sell:#c22f3d}
+@media(prefers-color-scheme:dark){:root{--bg:#101c24;--fg:#e8eff2;--box:#1a2a34;--buy:#35c28e;--sell:#ff6b76}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+select,button{font:inherit;padding:10px;border:0;border-radius:8px;background:var(--box);color:var(--fg)}
+#now{margin:16px 0;padding:28px 12px;border-radius:16px;background:var(--box);text-align:center;font-size:2rem;font-weight:700;border:4px solid transparent}
+li{list-style:none;padding:10px 0;border-bottom:1px solid #8884}
+ul{padding:0}.buy{color:var(--buy)}.sell{color:var(--sell)}#now.buy{border-color:var(--buy)}#now.sell{border-color:var(--sell)}
+</style>
+</head>
+<body>
+<select id="sym">
+<option value="BTCUSDT">بيتكوين</option>
+<option value="ETHUSDT">إيثيريوم</option>
+<option value="SOLUSDT">سولانا</option>
+<option value="PAXGUSDT">ذهب رقمي PAXG</option>
+</select>
+<select id="tf">
+<option value="5m">5 دقائق</option>
+<option value="15m" selected>15 دقيقة</option>
+<option value="1h">ساعة</option>
+<option value="4h">4 ساعات</option>
+</select>
+<button id="go">تحديث</button>
+<div id="now">جار التحميل</div>
+<p id="mid"></p>
+<div id="info"></div>
+<ul id="log"></ul>
+<script>
+const $=id=>document.getElementById(id);
+let lastSeen={}, req=0;
+
+function ema(a,n){const k=2/(n+1);let e=a[0];return a.map(v=>e=v*k+e*(1-k));}
+
+function rsi(a,n){
+  let up=0,dn=0;
+  return a.map((v,i)=>{
+    if(!i) return 50;
+    const d=v-a[i-1], w=Math.min(i,n);
+    up+=(Math.max(d,0)-up)/w;
+    dn+=(Math.max(-d,0)-dn)/w;
+    return up+dn ? 100*up/(up+dn) : 50;
+  });
+}
+
+async function run(){
+  const id=++req, s=$('sym').value, t=$('tf').value;
+  try{
+    const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${s}&interval=${t}&limit=1000`);
+    if(!r.ok) throw 0;
+    const k=(await r.json()).filter(x=>x[6]<Date.now());
+    if(id!==req) return;
+    const c=k.map(x=>+x[4]), f=ema(c,9), sl=ema(c,21), tr=ema(c,200), rs=rsi(c,14), list=[];
+    for(let i=200;i<c.length;i++){
+      let side='';
+      if(f[i-1]<=sl[i-1] && f[i]>sl[i] && rs[i]>50 && c[i]>tr[i]) side='buy';
+      if(f[i-1]>=sl[i-1] && f[i]<sl[i] && rs[i]<50 && c[i]<tr[i]) side='sell';
+      if(side) list.push({side,price:c[i],time:k[i][6]+1,fresh:i===c.length-1});
+    }
+    const last=list[list.length-1], now=$('now');
+    const n=c.length-1;
+    const state=c[n]<tr[n]&&f[n]<sl[n]?'🔴 السوق أحمر (هابط)':c[n]>tr[n]&&f[n]>sl[n]?'🟢 السوق أخضر (صاعد)':'🟡 السوق متوسط (غير واضح)';
+    $('mid').innerHTML=`<b>${state}</b><br>المتوسط 9: ${f[n].toFixed(2)}<br>المتوسط 21: ${sl[n].toFixed(2)}<br>المتوسط 200: ${tr[n].toFixed(2)}`;
+    const name=x=>x.side==='buy'?'🟢 شراء':'🔴 بيع';
+    const when=x=>new Date(x.time).toLocaleString('ar');
+    now.className=last&&last.fresh?last.side:'';
+    now.textContent=last&&last.fresh?name(last):'لا توجد إشارة جديدة';
+    if(last&&last.fresh&&lastSeen[s+t]!==last.time){
+      lastSeen[s+t]=last.time;
+      if(navigator.vibrate) navigator.vibrate([300,100,300]);
+    }
+    $('info').textContent=`آخر سعر إغلاق ${c[c.length-1]}. آخر الإشارات:`;
+    $('log').innerHTML=list.slice(-10).reverse().map(x=>`<li class="${x.side}">${name(x)} بسعر ${x.price}<br><small>${when(x)}</small></li>`).join('');
+  }catch(e){
+    if(id!==req) return;
+    $('now').className='';
+    $('now').textContent='تعذر جلب الأسعار';
+    $('info').textContent='تأكد من الإنترنت ثم اضغط تحديث.';
+    $('log').innerHTML='';
+    $('mid').textContent='';
+  }
+}
+$('go').onclick=$('sym').onchange=$('tf').onchange=run;
+run();
+setInterval(run,30000);
+</script>
+</body>
+</html>
